@@ -1,0 +1,176 @@
+import Client from 'ssh2-sftp-client';
+import * as fs from 'fs';
+import * as path from 'path';
+
+interface SftpConfig {
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  privateKey?: Buffer | string;
+  passphrase?: string;
+}
+
+class SftpManager {
+  private sftp: Client;
+
+  constructor() {
+    this.sftp = new Client();
+  }
+
+  // Connect to SFTP server
+  async connect(config: SftpConfig): Promise<void> {
+    try {
+      await this.sftp.connect({
+        host: config.host,
+        port: config.port || 22,
+        username: config.username,
+        password: config.password,
+        privateKey: config.privateKey,
+        passphrase: config.passphrase,
+        readyTimeout: 20000, // 20 seconds timeout
+        algorithms: {
+          kex: ['diffie-hellman-group14-sha256'],
+          cipher: ['aes128-ctr', 'aes192-ctr', 'aes256-ctr'],
+          serverHostKey: ['ssh-rsa', 'ssh-ed25519'],
+          hmac: ['hmac-sha2-256', 'hmac-sha2-512']
+        }
+      });
+      console.log('Connected to SFTP server successfully');
+    } catch (error) {
+      console.error('Failed to connect to SFTP server:', error);
+      throw error;
+    }
+  }
+
+  // List files in directory
+  async listFiles(remotePath: string = '.'): Promise<any[]> {
+    try {
+      const fileList = await this.sftp.list(remotePath);
+      console.log('Files in directory:', fileList);
+      return fileList;
+    } catch (error) {
+      console.error('Error listing files:', error);
+      throw error;
+    }
+  }
+
+  // Upload file
+  async uploadFile(localPath: string, remotePath: string): Promise<void> {
+    try {
+      await this.sftp.put(localPath, remotePath);
+      console.log(`File uploaded successfully: ${localPath} -> ${remotePath}`);
+    } catch (error) {
+      console.error('Error uploading file:', error);
+      throw error;
+    }
+  }
+
+  // Download file
+  async downloadFile(remotePath: string, localPath: string): Promise<void> {
+    try {
+      await this.sftp.get(remotePath, localPath);
+      console.log(`File downloaded successfully: ${remotePath} -> ${localPath}`);
+    } catch (error) {
+      console.error('Error downloading file:', error);
+      throw error;
+    }
+  }
+
+  // Create directory
+  async createDirectory(remotePath: string): Promise<void> {
+    try {
+      await this.sftp.mkdir(remotePath, true); // true for recursive
+      console.log(`Directory created: ${remotePath}`);
+    } catch (error) {
+      console.error('Error creating directory:', error);
+      throw error;
+    }
+  }
+
+  // Delete file
+  async deleteFile(remotePath: string): Promise<void> {
+    try {
+      await this.sftp.delete(remotePath);
+      console.log(`File deleted: ${remotePath}`);
+    } catch (error) {
+      console.error('Error deleting file:', error);
+      throw error;
+    }
+  }
+
+  // Check if file/directory exists
+  async exists(remotePath: string): Promise<string | false> {
+    try {
+      return await this.sftp.exists(remotePath);
+    } catch (error) {
+      console.error('Error checking if path exists:', error);
+      return false;
+    }
+  }
+
+  // Disconnect
+  async disconnect(): Promise<void> {
+    try {
+      await this.sftp.end();
+      console.log('Disconnected from SFTP server');
+    } catch (error) {
+      console.error('Error disconnecting:', error);
+    }
+  }
+}
+
+// Usage example
+async function main() {
+  const sftpManager = new SftpManager();
+
+  // Configuration with password authentication
+  const configWithPassword: SftpConfig = {
+    host: 'your-sftp-server.com',
+    port: 22,
+    username: 'your-username',
+    password: 'your-password'
+  };
+
+  // Configuration with SSH key authentication
+  const configWithKey: SftpConfig = {
+    host: 'your-sftp-server.com',
+    port: 22,
+    username: 'your-username',
+    privateKey: fs.readFileSync(path.join(process.env.HOME!, '.ssh/id_rsa')),
+    passphrase: 'your-key-passphrase' // if your key has a passphrase
+  };
+
+  try {
+    // Connect to server
+    await sftpManager.connect(configWithPassword);
+
+    // List files in root directory
+    const files = await sftpManager.listFiles('/');
+
+    // Upload a file
+    await sftpManager.uploadFile('./local-file.txt', '/remote/path/file.txt');
+
+    // Download a file
+    await sftpManager.downloadFile('/remote/file.txt', './downloaded-file.txt');
+
+    // Create a directory
+    await sftpManager.createDirectory('/remote/new-directory');
+
+    // Check if file exists
+    const exists = await sftpManager.exists('/remote/file.txt');
+    console.log('File exists:', exists);
+
+    // Delete a file
+    await sftpManager.deleteFile('/remote/old-file.txt');
+
+  } catch (error) {
+    console.error('SFTP operation failed:', error);
+  } finally {
+    // Always disconnect
+    await sftpManager.disconnect();
+  }
+}
+
+// Run the example
+main().catch(console.error);
