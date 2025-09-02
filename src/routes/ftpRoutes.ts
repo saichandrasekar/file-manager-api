@@ -599,13 +599,13 @@ router.put('/move',
 );
 
 /**
- * @route   POST /api/ftp/mkdir
+ * @route   POST /api/ftp/directory
  * @desc    Create a directory
  * @access  Public
  * @body    path (required), recursive? (boolean, default: true)
  * @headers host, username, password, port?, secure?
  */
-router.post('/mkdir',
+router.post('/directory',
     [
         body('path').notEmpty().withMessage('Directory path is required'),
         body('recursive').optional().isBoolean().withMessage('Recursive must be boolean')
@@ -617,13 +617,14 @@ router.post('/mkdir',
         try {
             
             const { path: dirPath, recursive = true } = req.body;
+            logger.debug(`New Directory Name ${dirPath}`);
 
             ftpService = await connectToFTP();
 
             if (recursive) {
-                await ftpService.uploadFile('', dirPath);
+                await ftpService.createDirectory(dirPath, true);
             } else {
-                await ftpService.uploadFile('', `dirPath`);
+                await ftpService.createDirectory(dirPath);
             }
 
             res.json(createResponse(

@@ -16,7 +16,7 @@ import {
   BulkUploadResult,
   BulkDeleteResult,
   BulkMoveOperation,
-  BulkMoveResult
+  BulkMoveResult,
 } from '../types/ftp.types';
 
 
@@ -88,7 +88,7 @@ export class FTPService {
       return fileList.map(file => ({
         name: file.name,
         size: file.size,
-        type: file.type === 'l' ? 'file' : 'directory',
+        type: file.type === '-' ? 'file' : 'directory',
         modifiedAt: new Date(file.modifyTime),
         permissions: file.rights,
         path: path.posix.join(remotePath, file.name)
@@ -171,6 +171,29 @@ export class FTPService {
     }
   }
 
+  async createDirectory(remotePath: string, recursive: boolean = false): Promise<UploadResult>{
+    try{
+      this.ensureConnected();
+
+      // Ensure remote directory exists
+      const remoteDir = path.posix.dirname(remotePath);
+      if (remoteDir !== '/') {
+        await this.ensureRemoteDir(remoteDir);
+      }
+
+      await this.client!.mkdir(remotePath, recursive);
+
+      return {
+        localPath:'',
+        remotePath,
+        size: 0,
+        uploadedAt: new Date()
+      };
+    }catch(error){
+      logger.error('Upload file error:', error);
+      throw new Error(`Failed to upload file: ${(error as Error).message}`);
+    }
+  }
   async uploadFile(localPath: string, remotePath: string): Promise<UploadResult> {
     try {
       this.ensureConnected();
@@ -186,15 +209,13 @@ export class FTPService {
       }
 
       await this.client!.put(localPath, remotePath);
-
       const stats = await stat(localPath);
-
       logger.info(`Uploaded file ${localPath} to ${remotePath}`);
 
       return {
         localPath,
         remotePath,
-        size: stats.size,
+        size: stats?.size,
         uploadedAt: new Date()
       };
     } catch (error) {
@@ -276,7 +297,8 @@ export class FTPService {
       for (const part of parts) {
         currentPath = path.posix.join(currentPath, part);
         try {
-          await this.client!.exists(currentPath);
+          const status = await this.client!.exists(currentPath);
+          logger.debug(`Status RemoteDir ${status}`);
         } catch (error) {
           // Directory might already exist
           logger.warn(`Directory ${currentPath} might already exist`);
