@@ -7,7 +7,7 @@ import * as fs from 'fs';
 
 import { body, query, validationResult } from 'express-validator';
 // import rateLimit from 'express-rate-limit';
-import { APIResponse, FTPConnectionConfig, FTPFile, FTPRequest, UploadedFile } from '@/types/ftp.types';
+import { APIResponse, FTPConnectionConfig, FTPFile, FTPRequest, UploadedFile, FileInfo } from '@/types/ftp.types';
 import FTPService from '../services/ftpService';
 import { promisify } from 'util';
 import logger from '../utils/logger';
@@ -62,7 +62,8 @@ const storage = multer.diskStorage({
     },
     filename: (req, file, cb) => {
         logger.info(`${req}`);
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        // const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        const uniqueSuffix = Date.now();
         cb(null, uniqueSuffix + '-' + file.originalname);
     }
 });
@@ -226,22 +227,20 @@ router.get('/download',
     validateErrors,
     async (req: FTPRequest, res: Response): Promise<void> => {
         let ftpService: FTPService | null = null;
-
         try {
-            
             const remotePath = req.query.path as string;
-
+            console.log(`remotePath for download ${remotePath}`)
             ftpService = await connectToFTP();
 
             // Create a temporary file path
-            const tempDir = path.join(__dirname, '../temp');
+            const tempDir = path.join(__dirname, '../uploads');
             fs.mkdirSync(tempDir, { recursive: true });
 
             const filename = path.basename(remotePath);
             const tempFilePath = path.join(tempDir, `${Date.now()}-${filename}`);
 
             // Download file to temp location
-            await ftpService.downloadFile(tempFilePath, remotePath);
+            await ftpService.downloadFile(remotePath, tempFilePath);
 
             // Send file as download
             res.download(tempFilePath, filename, async (err) => {
@@ -298,7 +297,7 @@ router.post('/upload',
             ftpService = await connectToFTP();
 
             // Create a temporary file from buffer
-            const tempDir = path.join(__dirname, '../temp');
+            const tempDir = path.join(__dirname, '../uploads');
             fs.mkdirSync(tempDir, { recursive: true });
 
             const tempFilePath = path.join(tempDir, `${Date.now()}-${uploadedFile.originalname}`);
@@ -356,7 +355,7 @@ router.post('/upload/bulk',
 
         try {
             
-            const basePath = (req.body.basePath as string) || '/';
+            const basePath = (req.body.path as string) || '/';
             const uploadedFiles = req.files as UploadedFile[];
 
             if (!uploadedFiles || uploadedFiles.length === 0) {
@@ -367,18 +366,23 @@ router.post('/upload/bulk',
             }
 
             ftpService = await connectToFTP();
+            
 
             const results = [];
-            const tempDir = path.join(__dirname, '../temp');
+            const tempDir = path.join(__dirname, '../../');
             fs.mkdirSync(tempDir, { recursive: true });
+
+            
 
             for (const file of uploadedFiles) {
                 try {
                     const remotePath = path.posix.join(basePath, file.originalname);
-                    const tempFilePath = path.join(tempDir, `${Date.now()}-${file.originalname}`);
+                    const tempFilePath = path.join(tempDir, `${file.path}`);
+
+                    logger.debug(`uploadedFiles ${uploadedFiles?.length} re${remotePath} tp${tempFilePath} ${file.buffer?.length}`)
 
                     // Write buffer to temp file
-                    fs.writeFileSync(tempFilePath, file.buffer);
+                    // fs.writeFileSync(tempFilePath, file.buffer);
 
                     // Ensure remote directory exists
                     // const remoteDir = path.posix.dirname(remotePath);
@@ -386,6 +390,8 @@ router.post('/upload/bulk',
                     //   if (remoteDir !== '/') {
                     //     await client.ensureDir(remoteDir);
                     //   }
+
+
 
                     // Upload file
                     await ftpService.uploadFile(tempFilePath, remotePath);
@@ -401,6 +407,7 @@ router.post('/upload/bulk',
                     });
 
                 } catch (error) {
+                    logger.error(`Error ${JSON.stringify(error)}`)
                     results.push({
                         success: false,
                         originalName: file.originalname,
@@ -498,26 +505,30 @@ router.delete('/delete/bulk',
     validateErrors,
     async (req: FTPRequest, res: Response): Promise<void> => {
         let ftpService: FTPService | null = null;
-
         try {
-            
-            const { paths } = req.body as { paths: string[] };
+            const { paths } = req.body as { paths: any[] };
 
             ftpService = await connectToFTP();
 
             const results = [];
 
-            for (const filePath of paths) {
+            for (const file of paths) {
                 try {
-                    await ftpService.deleteFile(filePath);
+                    logger.debug(`File asdsdf ${JSON.stringify(file)}`);
+                    if(file.type == 'file'){
+                        await ftpService.deleteFile(file.path);
+                    }else if(file.type=='folder'){
+                        await ftpService.deleteDirectory(file.path, true);
+                    }
+                    
                     results.push({
                         success: true,
-                        path: filePath
+                        path: file.path
                     });
                 } catch (error) {
                     results.push({
                         success: false,
-                        path: filePath,
+                        path: file.path,
                         error: (error as Error).message
                     });
                 }
@@ -545,6 +556,8 @@ router.delete('/delete/bulk',
         }
     }
 );
+
+
 
 /**
  * @route   PUT /api/ftp/move
@@ -646,5 +659,40 @@ router.post('/directory',
         }
     }
 );
+
+router.post('/search',
+    [
+        body('path').notEmpty().withMessage('Directory path is required'),
+        body('pattern').notEmpty().withMessage('pattern is optional'),
+        body('recursive').optional().isBoolean().withMessage('Recursive must be boolean')
+    ],
+    validateErrors,
+    async (req: FTPRequest, res: Response): Promise<void> => {
+        let ftpService: FTPService | null = null;
+
+        try{
+            const { path: dirPath, pattern, recursive = true } = req.body;
+            logger.debug(`New Directory Name ${dirPath}`);
+            ftpService = await connectToFTP();
+            const fileList =  await ftpService.searchFiles(dirPath, pattern);
+
+            res.json(createResponse(
+                `Listed ${fileList.length} items from ${dirPath}`,
+                {
+                    path: dirPath,
+                    fileList,
+                    count: fileList.length
+                }
+            ));
+        }catch(error){
+            res.status(500).json(
+                createResponse('Failed to create directory', undefined, (error as Error).message)
+            );
+        }finally{
+            if (ftpService) {
+                ftpService.disconnect();
+            }
+        }
+    });
 
 export default router;

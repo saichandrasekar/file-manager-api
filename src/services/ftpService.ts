@@ -34,7 +34,7 @@ export class FTPService {
       this.client = new Client();
 
       const config = {
-        host: process.env.host || '192.168.0.106',
+        host: process.env.host || '192.168.0.126',
         port: Number(process.env.port ? process.env.port : 22),
         username: process.env.username || 'sftpadmin',
         password: process.env.password || 'beetel@123',
@@ -83,7 +83,6 @@ export class FTPService {
       this.ensureConnected();
 
       const fileList = await this.client!.list(remotePath);
-      logger.debug(`asdadsasd ${JSON.stringify(fileList)}`)
 
       return fileList.map(file => ({
         name: file.name,
@@ -136,7 +135,9 @@ export class FTPService {
       };
 
       await searchInDirectory(searchPath);
+
       return results;
+      
     } catch (error) {
       logger.error('Search files error:', error);
       throw new Error(`Failed to search files: ${(error as Error).message}`);
@@ -153,7 +154,7 @@ export class FTPService {
         await mkdir(localDir, { recursive: true });
       }
 
-      await this.client!.get(localPath, remotePath);
+      await this.client!.get(remotePath, localPath);
 
       const stats = await stat(localPath);
 
@@ -202,6 +203,8 @@ export class FTPService {
         throw new Error(`Local file ${localPath} does not exist`);
       }
 
+      console.log(`here ${localPath} ${remotePath}`)
+
       // Ensure remote directory exists
       const remoteDir = path.posix.dirname(remotePath);
       if (remoteDir !== '/') {
@@ -246,10 +249,12 @@ export class FTPService {
     try {
       this.ensureConnected();
 
+      logger.debug(`remotepath ${remotePath}`);
+
       if (recursive) {
-        await this.client!.delete(remotePath);
+        await this.client!.rmdir(remotePath);
       } else {
-        await this.client!.delete(remotePath);
+        await this.client!.rmdir(remotePath);
       }
 
       logger.info(`Deleted directory ${remotePath}`);
